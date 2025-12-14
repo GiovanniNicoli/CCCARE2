@@ -1,0 +1,5 @@
+{
+  "name": "Communicative Turn Analyzer",
+  "description": "A comprehensive tool for analyzing video interactions, classifying communicative turns, and generating statistical reports on parent-child communication styles.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,1954 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Communicative Turn Analyzer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      /* Custom Scrollbar for Webkit browsers */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #1e293b; /* slate-800 */
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #475569; /* slate-600 */
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #64748b; /* slate-500 */
+      }
+      
+      /* Class added during export to wrap turns for A4 size */
+      #turn-log-export-area.export-mode {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 16px;
+          width: 794px; /* Approx A4 width for html2canvas */
+          height: auto;
+          overflow: visible;
+          background-color: #0f172a;
+      }
+      #turn-log-export-area.export-mode > div {
+          margin-bottom: 16px;
+      }
+    </style>
+    <!-- Dependencies -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- SheetJS for real Excel export -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "react/": "https://esm.sh/react@^19.2.3/"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-slate-900 text-white">
+    <div id="root"></div>
+
+    <script type="text/babel">
+      /* -------------------------------------------------------------------------- */
+      /*                                CONSTANTS                                   */
+      /* -------------------------------------------------------------------------- */
+      const COMM_MODES = ["VERBAL (VT)", "GESTURAL (GT)", "NO RESPONSE WAS PROVIDED (*)"];
+      const VOCALIZATION_TYPES = ["SVI", "SV", "SVC", "SV+C", "PB", "P", "F", "S"];
+
+      const PARENT_COMM_STRATEGIES = [
+          // Tutoriale
+          { id: 'ripetizioni', label: 'Ripetizioni' },
+          { id: 'espansioni', label: 'Espansioni/ristrutturazioni' },
+          { id: 'riformulazioni', label: 'Riformulazioni verbali/verbalizzazioni' },
+          { id: 'parafrasi', label: 'Parafrasi' },
+          { id: 'riferimenti', label: 'Riferimenti a esperienze ruoli format e routine' },
+          { id: 'incoraggiamenti', label: 'Incoraggiamenti' },
+          { id: 'attenzione', label: 'Presta attenzione' },
+          // Didattico
+          { id: 'domande_chiuse', label: 'Domande chiuse' },
+          { id: 'descrizioni_complesse', label: 'Descrizioni complesse o da informazioni verbali' },
+          { id: 'denominazioni', label: 'Denominazioni' },
+          { id: 'dimostrazione', label: 'Dimostrazione delle azioni' },
+          { id: 'richieste_ripetizioni', label: 'Richieste di ripetizioni' },
+          { id: 'correzioni', label: 'Correzioni del comportamento verbale e non' },
+          // Direttivo
+          { id: 'controllo_attenzione', label: 'Controllo dell\'attenzione' },
+          { id: 'iniziative_comunicative', label: 'Iniziative comunicative' },
+          // Conversazionale
+          { id: 'domande_aperte', label: 'Domande aperte' },
+          { id: 'autorisposte', label: 'Autorisposte' },
+          { id: 'commenti_empatici', label: 'Commenti empatici' },
+          { id: 'cambio_focus', label: 'Cambio improvviso di focus' },
+          { id: 'autoriformulazioni', label: 'Autoriformulazioni' },
+          // Asincronico
+          { id: 'intromissioni', label: 'Intromissioni' },
+          { id: 'mancanza_conferme', label: 'Mancanza di conferme verbali' },
+          { id: 'risposte_mancate', label: 'Risposte mancate' },
+          { id: 'parole_sconosciute', label: 'Utilizzo di parole sconosciute' },
+      ];
+
+      const PARENT_COMM_STYLES = {
+          // Tutoriale
+          'ripetizioni': ['T'],
+          'espansioni': ['T'],
+          'riformulazioni': ['T'],
+          'parafrasi': ['T'],
+          'riferimenti': ['T'],
+          'incoraggiamenti': ['T', 'C'],
+          'attenzione': ['T'],
+          // Didattico
+          'domande_chiuse': ['D', 'DC'],
+          'descrizioni_complesse': ['D'],
+          'denominazioni': ['D'],
+          'dimostrazione': ['D'],
+          'richieste_ripetizioni': ['D'],
+          'correzioni': ['D'],
+          // Direttivo
+          'controllo_attenzione': ['DC'],
+          'iniziative_comunicative': ['DC'],
+          // Conversazionale
+          'domande_aperte': ['C'],
+          'autorisposte': ['C'],
+          'commenti_empatici': ['C'],
+          'cambio_focus': ['C', 'A'],
+          'autoriformulazioni': ['C'],
+          // Asincronico
+          'intromissioni': ['A'],
+          'mancanza_conferme': ['A'],
+          'risposte_mancate': ['A'],
+          'parole_sconosciute': ['A'],
+      };
+
+      /* -------------------------------------------------------------------------- */
+      /*                                UTILS                                       */
+      /* -------------------------------------------------------------------------- */
+      const safeDivide = (numerator, denominator) => {
+          return denominator === 0 ? 0 : numerator / denominator;
+      };
+
+      const calculateStatistics = (turns) => {
+          const totalTurns = turns.length;
+          if (totalTurns === 0) return null;
+          
+          const classifiedTurns = turns.filter(t => t.classification);
+          const totalClassifiedTurns = classifiedTurns.length;
+
+          const isVT = (turn) => turn.classification?.communicationMode === 'VERBAL (VT)';
+          const isGT = (turn) => turn.classification?.communicationMode === 'GESTURAL (GT)';
+
+          const vtCount = classifiedTurns.filter(isVT).length;
+          const gtCount = classifiedTurns.filter(isGT).length;
+          const vtOrGtCount = vtCount + gtCount;
+
+          // Communicative Mode
+          const commModePercent = safeDivide(vtCount, totalClassifiedTurns) * 100;
+          let communicativeMode = '';
+          if (commModePercent > 75) communicativeMode = 'Predominantly Verbal';
+          else if (commModePercent >= 60) communicativeMode = 'Mixed to Predominantly Verbal';
+          else if (commModePercent >= 40) communicativeMode = 'Mixed';
+          else if (commModePercent >= 30) communicativeMode = 'Mixed Predominantly Gestural';
+          else communicativeMode = 'Predominantly Gestural';
+          if(vtOrGtCount === 0) communicativeMode = 'N/A';
+
+          // Vocalization Type
+          const vocalizations = classifiedTurns.map(t => t.classification?.vocalizationType).filter(Boolean);
+          const vocalizationCounts = vocalizations.reduce((acc, val) => {
+              acc[val] = (acc[val] || 0) + 1;
+              return acc;
+          }, {});
+          const predominantVocalization = vocalizations.length > 0 ? Object.keys(vocalizationCounts).reduce((a, b) => vocalizationCounts[a] > vocalizationCounts[b] ? a : b) : 'N/A';
+
+          // [TT-CONS] Consistency of Turn-Taking
+          const notMissedTurnsCount = classifiedTurns.filter(t => !t.missedTurn).length;
+          const ttCons = safeDivide(notMissedTurnsCount, totalClassifiedTurns);
+
+          // [TT-AD] Adequacy of Turn-Taking
+          const adequateTurns = classifiedTurns.filter(t => !t.classification?.isInadequate).length;
+          const ttAd = safeDivide(adequateTurns, totalClassifiedTurns);
+
+          // [AUT] Auditory Autonomy
+          const allAuditoryOnlyTurns = classifiedTurns.filter(t => t.classification?.usesOnlyAuditoryChannel);
+          const totalAuditoryOnlyTurns = allAuditoryOnlyTurns.length;
+          const notMissedAuditoryOnlyTurns = allAuditoryOnlyTurns.filter(t => !t.missedTurn).length;
+          const aut = safeDivide(notMissedAuditoryOnlyTurns, totalAuditoryOnlyTurns);
+
+          // [IN] Initiative
+          const newInfoTurns = classifiedTurns.filter(t => !t.missedTurn && t.classification?.childProvidesNewInfo).length;
+          const in_ = safeDivide(newInfoTurns, notMissedTurnsCount);
+
+          // [EC-PRES] Presence of Eye Contact
+          const eyeContactYesTurns = classifiedTurns.filter(t => t.eyeContact === 'yes').length;
+          const ecPres = safeDivide(eyeContactYesTurns, totalClassifiedTurns);
+
+          // [EC-AD] Adequacy of Eye Contact
+          const adequateEyeContactTurns = classifiedTurns.filter(t => t.classification?.isEyeContactAdequate).length;
+          const ecAd = safeDivide(adequateEyeContactTurns, totalClassifiedTurns);
+
+          // [EC-DEP] Dependency on Eye Contact
+          const semanticYesCount = classifiedTurns.filter(t => t.classification?.childUnderstandsSemantic === 'SI').length;
+          const semanticNoCount = classifiedTurns.filter(t => t.classification?.childUnderstandsSemantic === 'NO').length;
+          const ecDep = safeDivide(semanticNoCount, semanticYesCount + semanticNoCount);
+          
+          // [JA] Joint Attention
+          const totalFocusEvents = turns.filter(t => t.focusAttentivoNuovo).length;
+          const commonFocusEvents = turns.filter(t => t.focusComune).length;
+          const ja = safeDivide(commonFocusEvents, totalFocusEvents);
+          
+          // Parental Communication Style
+          const styleCounts = { TUTORIAL: 0, DIDACTIC: 0, DIRECTIVE: 0, CONVERSATIONAL: 0, ASYNCHRONOUS: 0 };
+          const styleMap = { 'T': 'TUTORIAL', 'D': 'DIDACTIC', 'DC': 'DIRECTIVE', 'C': 'CONVERSATIONAL', 'A': 'ASYNCHRONOUS' };
+          let totalStyleOccurrences = 0;
+
+          classifiedTurns.forEach(turn => {
+              if (!turn.classification || !turn.classification.parentCommunication) return;
+              const strategies = turn.classification.parentCommunication;
+              Object.keys(strategies).forEach(strategyId => {
+                  if (strategies[strategyId]) {
+                      const styleCodes = PARENT_COMM_STYLES[strategyId];
+                      if (styleCodes) {
+                          styleCodes.forEach(code => {
+                              const styleKey = styleMap[code];
+                              if (styleKey) {
+                                  styleCounts[styleKey]++;
+                                  totalStyleOccurrences++;
+                              }
+                          });
+                      }
+                  }
+              });
+          });
+
+          const stylePercentages = {
+              TUTORIAL: safeDivide(styleCounts.TUTORIAL, totalStyleOccurrences) * 100,
+              DIDACTIC: safeDivide(styleCounts.DIDACTIC, totalStyleOccurrences) * 100,
+              DIRECTIVE: safeDivide(styleCounts.DIRECTIVE, totalStyleOccurrences) * 100,
+              CONVERSATIONAL: safeDivide(styleCounts.CONVERSATIONAL, totalStyleOccurrences) * 100,
+              ASYNCHRONOUS: safeDivide(styleCounts.ASYNCHRONOUS, totalStyleOccurrences) * 100,
+          };
+
+          let predominantStyle = 'No Specific Style';
+          const sortedStyles = Object.entries(stylePercentages).sort(([,a],[,b]) => b-a);
+          if (totalStyleOccurrences > 0) {
+              if(sortedStyles[0][1] >= 40) {
+                  predominantStyle = sortedStyles[0][0];
+              } else if (sortedStyles[0][1] >= 25 && sortedStyles.length > 1 && sortedStyles[1][1] > 0) {
+                  predominantStyle = `${sortedStyles[0][0]} & ${sortedStyles[1][0]}`;
+              } else if (sortedStyles[0][1] >= 25) {
+                   predominantStyle = sortedStyles[0][0];
+              }
+          }
+
+          // [CEI] Communication Efficacy Index
+          let cei = 0;
+          if (totalClassifiedTurns > 0) {
+              const TT_CONS_p = ttCons * 100;
+              const TT_AD_p = ttAd * 100;
+              const AUT_p = aut * 100;
+              const IN_p = in_ * 100;
+              const EC_DEP_p = ecDep * 100;
+              const JA_p = ja * 100;
+
+              const A = 100-(100-TT_CONS_p); 
+              const B = ((A - (A *(100 - TT_AD_p)/100))+ (A - (A *(100 - AUT_p)/100)))/2;
+              const C = B - ((A * IN_p/100) / 2);
+              const D = C - (C * (TT_CONS_p * EC_DEP_p/100)/100);
+              cei = D * JA_p / 100;
+          }
+
+          return {
+              communicativeMode,
+              commModePercent,
+              predominantVocalization,
+              ttCons,
+              ttAd,
+              aut,
+              in: in_,
+              ecPres,
+              ecAd,
+              ecDep,
+              ja,
+              cei,
+              parentalStyle: {
+                  percentages: stylePercentages,
+                  predominantStyle: predominantStyle,
+              },
+          };
+      };
+
+      /* -------------------------------------------------------------------------- */
+      /*                            EXPORT FUNCTIONS                                */
+      /* -------------------------------------------------------------------------- */
+      const formatTimeForTxt = (seconds) => {
+          const mins = Math.floor(seconds / 60);
+          const secs = seconds % 60;
+          return `${mins.toString().padStart(2, '0')}:${secs.toFixed(2).padStart(5, '0')}`;
+      };
+
+      const formatTurnForTxt = (turn, index) => {
+          let content = `--- TURNO ${index + 1} @ ${formatTimeForTxt(turn.timestamp)} ---\n\n`;
+
+          const parentSpeech = [turn.parentSpeech1, turn.parentSpeech2].filter(Boolean).join(' -> ');
+          const childSpeech = [turn.childSpeech1, turn.childSpeech2].filter(Boolean).join(' -> ');
+          const parentAction = [turn.parentAction1, turn.parentAction2].filter(Boolean).join(' -> ');
+          const childAction = [turn.childAction1, turn.childAction2].filter(Boolean).join(' -> ');
+
+          content += `[DESCRIZIONE]\n`;
+          content += `Parent Action: ${parentAction || 'N/A'}\n`;
+          content += `Parent Speech: ${parentSpeech || 'N/A'}\n`;
+          content += `Child Speech: ${childSpeech || 'N/A'}\n`;
+          content += `Child Action: ${childAction || 'N/A'}\n\n`;
+
+          content += `[ANNOTAZIONI]\n`;
+          content += `New Attentional Focus: ${turn.focusAttentivoNuovo ? 'Yes' : 'No'}\n`;
+          if (turn.focusAttentivoNuovo) {
+              content += `  - Shared Focus: ${turn.focusComune ? 'Yes' : 'No'}\n`;
+              content += `  - Non-Shared Focus: ${turn.focusNonComune ? 'Yes' : 'No'}\n`;
+          }
+          content += `Eye Contact: ${turn.eyeContact === 'no' ? 'No' : 'Yes'} (${turn.eyeContactAdequacy})\n`;
+          content += `Parent Intrusion: ${turn.parentIntrusion ? 'Yes' : 'No'}\n`;
+          content += `Overlapping: ${turn.overlapping ? 'Yes' : 'No'}\n`;
+          content += `Inadequate Turn: ${turn.turnInadequate ? 'Yes' : 'No'}\n`;
+          content += `Missed Turn: ${turn.missedTurn ? 'Yes' : 'No'}\n`;
+          content += `Child Provides New Info: ${turn.newInformation ? 'Yes' : 'No'}\n`;
+          content += `Auditory Only Input: ${turn.auditoryOnly ? 'Yes' : 'No'}\n`;
+          content += `Indeciso/Unsure: ${turn.isUnsure ? 'Yes' : 'No'}\n`;
+
+          let referentText = 'N/A';
+          if (turn.referentState === 'taken') referentText = 'Taken';
+          if (turn.referentState === 'not_taken') referentText = 'Not Taken';
+          content += `Referent Status: ${referentText}\n\n`;
+
+          if (turn.classification) {
+              const c = turn.classification;
+              content += `[CLASSIFICAZIONE]\n`;
+              content += `1. Communication Mode: ${c.communicationMode || 'N/A'}\n`;
+              content += `2. Vocalization Type: ${c.vocalizationType || 'N/A'}\n`;
+              content += `3. Shared Attention: ${c.sharedAttention || 'N/A'}\n`;
+              content += `4. Is the turn inadequate?: ${c.isInadequate ? 'Yes' : 'No'}\n`;
+              content += `5. Is the child providing new information?: ${c.childProvidesNewInfo ? 'Yes' : 'No'}\n`;
+              content += `6. Il bambino comprende il referente semantico?: ${c.childUnderstandsSemantic || 'N/A'}\n`;
+              content += `7. Uses only auditory channel?: ${c.usesOnlyAuditoryChannel ? 'Yes' : 'No'}\n`;
+              content += `8. Is eye contact adequate?: ${c.isEyeContactAdequate ? 'Yes' : 'No'}\n\n`;
+              
+              const strategies = PARENT_COMM_STRATEGIES
+                  .filter(s => c.parentCommunication && c.parentCommunication[s.id])
+                  .map(s => s.label);
+              
+              content += `9. Parent Communication:\n`;
+              if (strategies.length > 0) {
+                  strategies.forEach(s => {
+                      content += `   - ${s}\n`;
+                  });
+              } else {
+                  content += `   - None\n`;
+              }
+          } else {
+              content += `[CLASSIFICAZIONE NON COMPLETATA]\n`;
+          }
+
+          content += `\n--------------------------------------------\n\n`;
+          return content;
+      };
+
+      const exportToTxt = (turns, filename) => {
+          const fileContent = turns.map(formatTurnForTxt).join('');
+          const blob = new Blob([fileContent], { type: 'text/plain;charset=utf-8;' });
+          const link = document.createElement("a");
+          
+          if (link.download !== undefined) {
+              const url = URL.createObjectURL(blob);
+              link.setAttribute("href", url);
+              link.setAttribute("download", filename);
+              link.style.visibility = 'hidden';
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+          }
+      };
+
+      const exportStatsToTxt = (stats, filename, childName) => {
+          if (!stats) {
+              alert("Cannot export summary. Statistics have not been calculated yet.");
+              return;
+          }
+
+          let content = `VIDEO ANALYSIS SUMMARY\n\n`;
+          content += `Child's name: ${childName || '________________________________'}\n\n`;
+
+          const formatStatLine = (label, value) => {
+              const percent = (value * 100).toFixed(2).replace('.', ',');
+              return `    ${label.padEnd(15, ' ')} ${percent.padStart(10, '_')} %\n`;
+          };
+          
+          const formatValueLine = (label, value) => {
+              return `${label.padEnd(20, ' ')} ${value}\n`;
+          }
+          
+          const blankLine = "__________________________________________________________________\n";
+
+          content += formatValueLine('Communicative mode:', `${stats.communicativeMode} (${stats.commModePercent.toFixed(2).replace('.', ',')} %)`);
+          content += formatValueLine('Vocalization type:', stats.predominantVocalization);
+          content += '\n';
+
+          content += `Turn-taking:\n`;
+          content += formatStatLine('consistency:', stats.ttCons);
+          content += formatStatLine('adequacy:', stats.ttAd);
+          content += '\n';
+
+          content += `Auditory awareness:\n`;
+          content += formatStatLine('autonomy:', stats.aut);
+          content += formatStatLine('initiative:', stats.in);
+          content += '\n';
+
+          content += `Eye contact:\n`;
+          content += formatStatLine('presence:', stats.ecPres);
+          content += formatStatLine('adequacy:', stats.ecAd);
+          content += formatStatLine('dependence:', stats.ecDep);
+          content += '\n';
+
+          content += `${'Joint attention:'.padEnd(15, ' ')} ${(stats.ja * 100).toFixed(2).replace('.',',').padStart(10, '_')} %\n`;
+          content += `${'CEI:'.padEnd(15, ' ')} ${(stats.cei).toFixed(2).replace('.',',').padStart(10, '_')}\n\n`;
+
+          content += `Parental communicative style: ${stats.parentalStyle.predominantStyle}\n`;
+          content += `   Tutorial:       ${stats.parentalStyle.percentages.TUTORIAL.toFixed(2).replace('.', ',')} %\n`;
+          content += `   Didactic:       ${stats.parentalStyle.percentages.DIDACTIC.toFixed(2).replace('.', ',')} %\n`;
+          content += `   Directive:      ${stats.parentalStyle.percentages.DIRECTIVE.toFixed(2).replace('.', ',')} %\n`;
+          content += `   Conversational: ${stats.parentalStyle.percentages.CONVERSATIONAL.toFixed(2).replace('.', ',')} %\n`;
+          content += `   Asynchronous:   ${stats.parentalStyle.percentages.ASYNCHRONOUS.toFixed(2).replace('.', ',')} %\n\n`;
+
+          content += `Degree of input complexity:\n`;
+          content += blankLine + "\n";
+          
+          content += `Ability to interest and entertain the child:\n`;
+          content += blankLine;
+          content += blankLine;
+          content += blankLine + "\n";
+
+          content += `Attitude towards the child:\n`;
+          content += blankLine;
+          content += blankLine;
+          content += blankLine + "\n";
+          
+          content += `Voice quality during interaction:\n`;
+          content += blankLine;
+          content += blankLine;
+          content += blankLine;
+
+
+          const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
+          const link = document.createElement("a");
+          
+          if (link.download !== undefined) {
+              const url = URL.createObjectURL(blob);
+              link.setAttribute("href", url);
+              link.setAttribute("download", filename);
+              link.style.visibility = 'hidden';
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+          }
+      };
+
+      const exportStatsToCsv = (stats, filename, childName) => {
+          if (!stats) {
+              alert("Cannot export summary. Statistics have not been calculated yet.");
+              return;
+          }
+
+          const headers = [
+              "nome", "modalità", "consistenza", "adeguatezza", "autonomia",
+              "iniziativa", "presenza", "adeguatezza", "dipendenza",
+              "attenzione condivisa", "efficacia", "TUTORIALE", "DIDATTICO",
+              "DIRETTIVO", "CONVERSAZIONALE", "ASINCRONICO"
+          ];
+
+          const formatValue = (value) => {
+              if (typeof value === 'number') {
+                  return value.toFixed(2).replace('.', ',');
+              }
+              return value;
+          };
+          
+          const dataRow = [
+              childName || "",
+              stats.communicativeMode,
+              stats.ttCons * 100,
+              stats.ttAd * 100,
+              stats.aut * 100,
+              stats.in * 100,
+              stats.ecPres * 100,
+              stats.ecAd * 100,
+              stats.ecDep * 100,
+              stats.ja * 100,
+              stats.cei,
+              stats.parentalStyle.percentages.TUTORIAL,
+              stats.parentalStyle.percentages.DIDACTIC,
+              stats.parentalStyle.percentages.DIRECTIVE,
+              stats.parentalStyle.percentages.CONVERSATIONAL,
+              stats.parentalStyle.percentages.ASYNCHRONOUS
+          ].map(formatValue);
+
+          const separator = ';';
+          const escapeCell = (cell) => {
+              const strCell = String(cell);
+              if (strCell.includes(separator) || strCell.includes('"') || strCell.includes('\n')) {
+                  return `"${strCell.replace(/"/g, '""')}"`;
+              }
+              return strCell;
+          };
+          
+          let csvContent = headers.map(escapeCell).join(separator) + "\r\n";
+          csvContent += dataRow.map(escapeCell).join(separator) + "\r\n";
+          
+          const BOM = "\uFEFF"; // BOM for UTF-8
+          const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
+          const link = document.createElement("a");
+          if (link.download !== undefined) {
+              const url = URL.createObjectURL(blob);
+              link.setAttribute("href", url);
+              link.setAttribute("download", filename);
+              link.style.visibility = 'hidden';
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+          }
+      };
+
+      const exportStylesTableToExcel = (turns, filename) => {
+        // Calculate counts for each strategy
+        const strategyCounts = {};
+        PARENT_COMM_STRATEGIES.forEach(s => strategyCounts[s.id] = 0);
+
+        turns.forEach(turn => {
+            if (turn.classification?.parentCommunication) {
+                Object.entries(turn.classification.parentCommunication).forEach(([key, value]) => {
+                    if (value && strategyCounts[key] !== undefined) {
+                        strategyCounts[key]++;
+                    }
+                });
+            }
+        });
+
+        // Prepare data for SheetJS
+        const headers = ["Atti comunicativi", "TUTORIALE", "DIDATTICO", "DIRETTIVO", "CONVERSAZIONALE", "ASINCRONICO"];
+        const stylesOrder = ['T', 'D', 'DC', 'C', 'A'];
+        
+        const data = [headers]; // Array of arrays
+
+        PARENT_COMM_STRATEGIES.forEach(strategy => {
+            const row = [strategy.label];
+            const count = strategyCounts[strategy.id] || 0;
+            const validStyles = PARENT_COMM_STYLES[strategy.id] || [];
+
+            stylesOrder.forEach(styleCode => {
+                if (validStyles.includes(styleCode)) {
+                    row.push(count); // Number
+                } else {
+                    row.push(""); // Empty string for invalid cells
+                }
+            });
+            data.push(row);
+        });
+
+        // Create Workbook and Worksheet
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.aoa_to_sheet(data);
+
+        // Optional: Set column widths
+        const wscols = [
+            {wch: 40}, // First column width
+            {wch: 12}, {wch: 12}, {wch: 12}, {wch: 15}, {wch: 12}
+        ];
+        ws['!cols'] = wscols;
+
+        XLSX.utils.book_append_sheet(wb, ws, "Styles Analysis");
+        
+        // Fix filename extension
+        const xlsxFilename = filename.replace(/\.(csv|xls)$/, '.xlsx');
+        
+        XLSX.writeFile(wb, xlsxFilename);
+    };
+
+      const exportRawDataToCsv = (turns, filename) => {
+          if (turns.length === 0) {
+              alert("No data to export.");
+              return;
+          }
+
+          const allParentCommIds = PARENT_COMM_STRATEGIES.map(s => `parent_comm_${s.id}`);
+
+          const headers = [
+              "turn_index", "timestamp",
+              "parent_action_1", "parent_action_2", "parent_speech_1", "parent_speech_2",
+              "child_action_1", "child_action_2", "child_speech_1", "child_speech_2",
+              "focus_attentional_new", "focus_shared", "focus_not_shared",
+              "eye_contact", "eye_contact_adequacy",
+              "eye_contact_position",
+              "parent_intrusion", "overlapping", "turn_inadequate", "missed_turn",
+              "new_information", "auditory_only", "referent_state",
+              "is_unsure",
+              "is_classified",
+              "classification_comm_mode", "classification_vocalization_type",
+              "classification_is_inadequate", "classification_child_provides_new_info",
+              "classification_uses_only_auditory", "classification_is_eye_contact_adequate",
+              "classification_shared_attention", "classification_child_understands_semantic",
+              ...allParentCommIds
+          ];
+
+          const formatBool = (val) => val ? '1' : '0';
+
+          const dataRows = turns.map((turn, index) => {
+              const c = turn.classification;
+              const pc = c?.parentCommunication || {};
+              
+              const row = [
+                  index + 1,
+                  turn.timestamp.toFixed(2).replace('.',','),
+                  turn.parentAction1, turn.parentAction2, turn.parentSpeech1, turn.parentSpeech2,
+                  turn.childAction1, turn.childAction2, turn.childSpeech1, turn.childSpeech2,
+                  formatBool(turn.focusAttentivoNuovo), formatBool(turn.focusComune), formatBool(turn.focusNonComune),
+                  turn.eyeContact, turn.eyeContactAdequacy,
+                  turn.eyeContactPosition !== undefined && turn.eyeContactPosition !== null ? turn.eyeContactPosition : '',
+                  formatBool(turn.parentIntrusion), formatBool(turn.overlapping), formatBool(turn.turnInadequate), formatBool(turn.missedTurn),
+                  formatBool(turn.newInformation), formatBool(turn.auditoryOnly), turn.referentState,
+                  formatBool(turn.isUnsure),
+                  c ? '1' : '0',
+                  c?.communicationMode || '', c?.vocalizationType || '',
+                  formatBool(c?.isInadequate), formatBool(c?.childProvidesNewInfo),
+                  formatBool(c?.usesOnlyAuditoryChannel), formatBool(c?.isEyeContactAdequate),
+                  c?.sharedAttention || '', c?.childUnderstandsSemantic || '',
+                  ...PARENT_COMM_STRATEGIES.map(s => formatBool(pc[s.id]))
+              ];
+              return row;
+          });
+
+          const separator = ';';
+          const escapeCell = (cell) => {
+              const strCell = String(cell ?? ''); // handle null/undefined
+              if (strCell.includes(separator) || strCell.includes('"') || strCell.includes('\n')) {
+                  return `"${strCell.replace(/"/g, '""')}"`;
+              }
+              return strCell;
+          };
+
+          let csvContent = headers.map(escapeCell).join(separator) + "\r\n";
+          dataRows.forEach(row => {
+              csvContent += row.map(escapeCell).join(separator) + "\r\n";
+          });
+          
+          const BOM = "\uFEFF"; // BOM for UTF-8
+          const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
+          const link = document.createElement("a");
+          if (link.download !== undefined) {
+              const url = URL.createObjectURL(blob);
+              link.setAttribute("href", url);
+              link.setAttribute("download", filename);
+              link.style.visibility = 'hidden';
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+          }
+      };
+
+      /* -------------------------------------------------------------------------- */
+      /*                                COMPONENTS                                  */
+      /* -------------------------------------------------------------------------- */
+      
+      const { useState, useRef, useCallback, useMemo, useEffect } = React;
+
+      // Icons
+      const TrashIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+      );
+      const ModifyIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.5L14.732 3.732z" />
+          </svg>
+      );
+      const PlayIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+      );
+
+      // Shared Inputs
+      const Checkbox = ({ name, checked, onChange, children, disabled, className }) => (
+          <label className={`flex items-center space-x-2 text-slate-300 text-sm ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'} ${className || ''}`}>
+              <input type="checkbox" name={name} checked={checked} onChange={onChange} disabled={disabled} className="form-checkbox bg-slate-600 border-slate-500 text-cyan-500 focus:ring-cyan-500 rounded" />
+              <span>{children}</span>
+          </label>
+      );
+      const RadioButton = ({ name, value, checked, onChange, children, disabled, inputRef }) => (
+           <label className={`flex items-center space-x-2 text-slate-300 text-sm ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}>
+              <input 
+                  type="radio" 
+                  name={name} 
+                  value={value} 
+                  checked={checked} 
+                  onChange={onChange} 
+                  disabled={disabled} 
+                  ref={inputRef}
+                  className="form-radio bg-slate-600 border-slate-500 text-cyan-500 focus:ring-cyan-500 focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-800" 
+              />
+              <span>{children}</span>
+          </label>
+      );
+
+      // Eye Contact Input Component
+      const EyeContactInput = ({ value, position, onChange, onAdequacyChange, adequacy }) => {
+          const isYes = value === 'yes';
+          
+          const handleSliderChange = (e) => {
+              const newPos = parseInt(e.target.value);
+              onChange({ value: 'yes', position: newPos });
+          };
+
+          const handleReset = () => {
+              onChange({ value: 'no', position: 50 }); // Reset to default pos but No
+          };
+
+          return (
+              <div className="w-full">
+                  <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-3">
+                          <label className="block text-xs font-medium text-slate-300"><span title="Eye Contact">Eye Contact</span></label>
+                          <span className="text-xs text-cyan-400 font-mono bg-slate-800 px-1.5 py-0.5 rounded">{isYes ? `${position}%` : 'N/A'}</span>
+                      </div>
+                      
+                       <div className={`flex gap-3 text-sm transition-opacity duration-200 ${!isYes ? 'opacity-30 pointer-events-none' : 'opacity-100'}`}>
+                           <label className="flex items-center space-x-1.5 cursor-pointer hover:text-white">
+                               <input type="radio" checked={adequacy === 'adequate'} onChange={() => onAdequacyChange('adequate')} className="form-radio text-cyan-500 bg-slate-700 border-slate-500 w-3 h-3 focus:ring-offset-0" />
+                               <span className="text-xs">Adequate</span>
+                           </label>
+                           <label className="flex items-center space-x-1.5 cursor-pointer hover:text-white">
+                               <input type="radio" checked={adequacy === 'inadequate'} onChange={() => onAdequacyChange('inadequate')} className="form-radio text-cyan-500 bg-slate-700 border-slate-500 w-3 h-3 focus:ring-offset-0" />
+                               <span className="text-xs">Inadequate</span>
+                           </label>
+                      </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                      <div className="flex-grow relative h-8 bg-slate-800 rounded-md flex items-center px-2 border border-slate-700 hover:border-slate-600 transition-colors group">
+                          {!isYes && (
+                              <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-500 pointer-events-none select-none group-hover:text-slate-400 transition-colors">
+                                  Drag to mark time →
+                              </div>
+                          )}
+                          <input 
+                              type="range" 
+                              min="0" 
+                              max="100" 
+                              value={isYes ? (position !== undefined ? position : 50) : 0} 
+                              onChange={handleSliderChange}
+                              className={`w-full h-2 rounded-lg appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-500/50 ${isYes ? 'bg-cyan-600' : 'bg-slate-600'}`}
+                          />
+                      </div>
+                      <div className="w-6 flex justify-center flex-shrink-0">
+                        {isYes && (
+                             <button type="button" onClick={handleReset} className="text-slate-500 hover:text-red-400 p-1 transition-colors rounded-full hover:bg-slate-800 focus:outline-none" title="Clear Eye Contact">
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" /></svg>
+                            </button>
+                        )}
+                      </div>
+                  </div>
+              </div>
+          )
+      }
+
+      // Turn Form
+      const TurnForm = ({ turnData, onDataChange, children }) => {
+          const handleChange = (e) => {
+              const { name, value, type, checked } = e.target;
+              let newValue = type === 'checkbox' ? checked : value;
+
+              onDataChange(prev => {
+                  let newState = { ...prev, [name]: newValue };
+                  if (name === 'focusAttentivoNuovo' && !checked) {
+                      newState.focusComune = false;
+                      newState.focusNonComune = false;
+                  } else if (name === 'focusComune' && checked) {
+                      newState.focusNonComune = false;
+                  } else if (name === 'focusNonComune' && checked) {
+                      newState.focusComune = false;
+                  }
+                  if (name === 'overlapping' && checked) {
+                      newState.turnInadequate = true;
+                  }
+                  return newState;
+              });
+          };
+          
+          const handleUnsureToggle = () => {
+              onDataChange(prev => ({...prev, isUnsure: !prev.isUnsure}));
+          };
+
+          const handleEyeContactChange = ({ value, position }) => {
+              onDataChange(prev => ({ ...prev, eyeContact: value, eyeContactPosition: position }));
+          };
+          
+          const handleEyeContactAdequacyChange = (adequacy) => {
+              onDataChange(prev => ({ ...prev, eyeContactAdequacy: adequacy }));
+          };
+
+          return (
+              <div className="flex flex-col gap-3 p-1 relative">
+                  <div className="bg-slate-900/30 p-3 rounded-lg flex justify-between items-start">
+                      <div className="grid grid-cols-1 gap-y-3">
+                          <div>
+                              <label className="block text-sm font-medium text-slate-300 mb-1">Attentional Focus</label>
+                              <div className="flex items-center gap-3">
+                                   <Checkbox name="focusAttentivoNuovo" checked={turnData.focusAttentivoNuovo} onChange={handleChange}>
+                                     <span className="text-2xl" title="New Attentional Focus">△</span>
+                                   </Checkbox>
+                                   {turnData.focusAttentivoNuovo && (
+                                      <div className="flex gap-3 text-sm border-l border-slate-600 pl-3">
+                                          <Checkbox name="focusComune" checked={turnData.focusComune} onChange={handleChange}>Shared</Checkbox>
+                                          <Checkbox name="focusNonComune" checked={turnData.focusNonComune} onChange={handleChange}>Non-Shared</Checkbox>
+                                      </div>
+                                   )}
+                              </div>
+                          </div>
+                      </div>
+                      <button 
+                          type="button" 
+                          onClick={handleUnsureToggle}
+                          className={`text-xs font-bold px-2 py-1 rounded border transition-colors ${turnData.isUnsure ? 'bg-amber-500/20 text-amber-300 border-amber-500/50' : 'bg-transparent text-slate-500 border-slate-700 hover:border-slate-500'}`}
+                      >
+                          ⚠️ INDECISO
+                      </button>
+                  </div>
+
+                  <div className="flex-grow flex flex-col gap-3">
+                      <div className="space-y-2 bg-slate-900/30 p-3 rounded-lg">
+                          <div>
+                              <label className="block text-xs font-medium text-blue-300 mb-1">Parent Action</label>
+                              <div className="grid grid-cols-2 gap-2">
+                                  <input type="text" name="parentAction1" value={turnData.parentAction1} onChange={handleChange} placeholder="Parte 1..." className="w-full bg-slate-700 border border-slate-600 rounded-md px-3 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                                  <input type="text" name="parentAction2" value={turnData.parentAction2} onChange={handleChange} placeholder="Parte 2..." className="w-full bg-slate-700 border border-slate-600 rounded-md px-3 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                              </div>
+                          </div>
+                          <div>
+                              <label className="block text-xs font-medium text-blue-300 mb-1">Parent Speech</label>
+                              <div className="flex gap-2 items-start">
+                                  <div className="flex-grow grid grid-cols-2 gap-2">
+                                      <textarea name="parentSpeech1" value={turnData.parentSpeech1} onChange={handleChange} placeholder="Parte 1..." rows="1" className="w-full bg-slate-700 border border-slate-600 rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"></textarea>
+                                      <textarea name="parentSpeech2" value={turnData.parentSpeech2} onChange={handleChange} placeholder="Parte 2..." rows="1" className="w-full bg-slate-700 border border-slate-600 rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"></textarea>
+                                  </div>
+                                  <div className="flex flex-col gap-2 justify-center pl-4 border-l border-slate-600 h-full py-1">
+                                       <Checkbox name="parentIntrusion" checked={turnData.parentIntrusion} onChange={handleChange}><span title="Intrusion">Intr</span></Checkbox>
+                                       <Checkbox name="auditoryOnly" checked={turnData.auditoryOnly} onChange={handleChange}><span title="Auditory Only">AU</span></Checkbox>
+                                  </div>
+                              </div>
+                          </div>
+                      </div>
+                      
+                      <div className="space-y-2 bg-slate-900/30 p-3 rounded-lg">
+                          <div className="flex items-center gap-6 mb-2">
+                              <Checkbox name="overlapping" checked={turnData.overlapping} onChange={handleChange}>Overlapping</Checkbox>
+                              <Checkbox name="turnInadequate" checked={turnData.turnInadequate} onChange={handleChange}><span title="Inadequate Turn">TI</span></Checkbox>
+                          </div>
+                          <div className="w-full">
+                              <EyeContactInput 
+                                  value={turnData.eyeContact} 
+                                  position={turnData.eyeContactPosition} 
+                                  adequacy={turnData.eyeContactAdequacy} 
+                                  onChange={handleEyeContactChange}
+                                  onAdequacyChange={handleEyeContactAdequacyChange}
+                              />
+                          </div>
+                      </div>
+
+                       <div className="space-y-2 bg-slate-900/30 p-3 rounded-lg">
+                          <div>
+                              <label className="block text-xs font-medium text-emerald-300 mb-1">Child Speech</label>
+                               <div className="flex gap-2 items-start">
+                                  <div className="flex-grow grid grid-cols-2 gap-2">
+                                      <textarea name="childSpeech1" value={turnData.childSpeech1} onChange={handleChange} placeholder="Parte 1..." rows="1" className="w-full bg-slate-700 border border-slate-600 rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"></textarea>
+                                      <textarea name="childSpeech2" value={turnData.childSpeech2} onChange={handleChange} placeholder="Parte 2..." rows="1" className="w-full bg-slate-700 border border-slate-600 rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"></textarea>
+                                  </div>
+                                   <div className="flex flex-col gap-2 justify-center pl-4 border-l border-slate-600 h-full py-1">
+                                       <Checkbox name="missedTurn" checked={turnData.missedTurn} onChange={handleChange}><span title="Missed Turn">* MT</span></Checkbox>
+                                       <Checkbox name="newInformation" checked={turnData.newInformation} onChange={handleChange}><span title="New Information">NI</span></Checkbox>
+                                  </div>
+                              </div>
+                          </div>
+                          <div>
+                              <label className="block text-xs font-medium text-emerald-300 mb-1">Child Action</label>
+                              <div className="grid grid-cols-2 gap-2">
+                                  <input type="text" name="childAction1" value={turnData.childAction1} onChange={handleChange} placeholder="Parte 1..." className="w-full bg-slate-700 border border-slate-600 rounded-md px-3 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
+                                  <input type="text" name="childAction2" value={turnData.childAction2} onChange={handleChange} placeholder="Parte 2..." className="w-full bg-slate-700 border border-slate-600 rounded-md px-3 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
+                              </div>
+                              <div className={`mt-2 flex items-center gap-4 transition-opacity duration-300 ${!turnData.auditoryOnly ? 'opacity-50 grayscale' : ''}`}>
+                                 <label className="block text-xs font-medium text-slate-300">Referent (Enabled if AU):</label>
+                                 <div className="flex items-center gap-3">
+                                      <RadioButton name="referentState" value="none" checked={turnData.referentState === 'none'} onChange={handleChange} disabled={!turnData.auditoryOnly}>N/A</RadioButton>
+                                      <RadioButton name="referentState" value="taken" checked={turnData.referentState === 'taken'} onChange={handleChange} disabled={!turnData.auditoryOnly}>
+                                          <span className="text-lg" title="Referent Taken">□ Preso</span>
+                                      </RadioButton>
+                                       <RadioButton name="referentState" value="not_taken" checked={turnData.referentState === 'not_taken'} onChange={handleChange} disabled={!turnData.auditoryOnly}>
+                                          <span className="text-lg" title="Referent Not Taken">☒ Non Preso</span>
+                                      </RadioButton>
+                                 </div>
+                              </div>
+                          </div>
+                      </div>
+                  </div>
+
+                  <div className="mt-auto pt-2">
+                      {children}
+                  </div>
+              </div>
+          );
+      };
+
+
+      // Turn Recorder
+      const TurnRecorder = ({ onAddTurn }) => {
+          const initialTurnState = {
+              parentAction1: '',
+              parentAction2: '',
+              parentSpeech1: '',
+              parentSpeech2: '',
+              childSpeech1: '',
+              childSpeech2: '',
+              childAction1: '',
+              childAction2: '',
+              focusAttentivoNuovo: false,
+              focusComune: false,
+              focusNonComune: false,
+              eyeContact: 'no',
+              eyeContactPosition: 50,
+              eyeContactAdequacy: 'adequate',
+              parentIntrusion: false,
+              overlapping: false,
+              turnInadequate: false,
+              missedTurn: false,
+              newInformation: false,
+              auditoryOnly: false,
+              referentState: 'none',
+              isUnsure: false,
+          };
+          const [turnData, setTurnData] = useState(initialTurnState);
+          
+          const handleSubmit = () => {
+              // Ensure position is reset if eye contact is no
+              const finalData = {
+                  ...turnData,
+                  eyeContactPosition: turnData.eyeContact === 'yes' ? turnData.eyeContactPosition : null
+              };
+              onAddTurn(finalData);
+              setTurnData(initialTurnState); // Reset form
+          };
+          
+          return (
+              <div className="bg-gradient-to-br from-slate-800 to-slate-900/50 rounded-lg p-3 border border-slate-700 flex flex-col">
+                  <h2 className="text-xl font-semibold text-slate-300 mb-2">Record New Turn</h2>
+                  <TurnForm turnData={turnData} onDataChange={setTurnData}>
+                       <button
+                          type="button"
+                          onClick={handleSubmit}
+                          className="w-full mt-2 bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-3 px-3 rounded-md transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2 focus:ring-offset-slate-800"
+                      >
+                          Record Turn
+                      </button>
+                  </TurnForm>
+              </div>
+          );
+      };
+
+
+      // Video Player
+      const VideoPlayer = ({ videoUrl, onFileChange, onTimeUpdate, videoRef, onImportSession, onDurationChange }) => {
+          const handleFileChange = (event) => {
+              if (event.target.files && event.target.files[0]) {
+                  onFileChange(event.target.files[0]);
+              }
+          };
+          const handleSessionFileChange = (event) => {
+              if (event.target.files && event.target.files[0]) {
+                  onImportSession(event.target.files[0]);
+              }
+          };
+          return (
+              <div className="bg-gradient-to-br from-slate-800 to-slate-900/50 rounded-lg p-4 flex flex-col items-center justify-center min-h-[300px] border border-slate-700">
+                  {!videoUrl ? (
+                      <div className="text-center">
+                          <h2 className="text-xl font-semibold mb-4 text-slate-300">Upload a Video (Optional)</h2>
+                           <label htmlFor="video-upload" className="cursor-pointer bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 px-4 rounded-lg transition duration-300">
+                              Select Video File
+                          </label>
+                          <input id="video-upload" type="file" accept="video/*" onChange={handleFileChange} className="hidden" />
+                          <div className="mt-6 text-sm text-slate-400">
+                              <p>Or</p>
+                               <label htmlFor="session-upload" className="cursor-pointer text-cyan-400 hover:text-cyan-300 hover:underline transition">
+                                  import an analysis session (.json)
+                              </label>
+                              <input id="session-upload" type="file" accept=".json" onChange={handleSessionFileChange} className="hidden" />
+                          </div>
+                      </div>
+                  ) : (
+                      <video 
+                          ref={videoRef} 
+                          src={videoUrl} 
+                          controls 
+                          className="w-full h-full max-h-[500px] object-contain rounded-md" 
+                          onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)} 
+                          onLoadedMetadata={(e) => onDurationChange(e.currentTarget.duration)}
+                      />
+                  )}
+              </div>
+          );
+      };
+
+      // Turn Log Panel
+      const formatTime = (seconds) => {
+            const mins = Math.floor(seconds / 60);
+            const secs = seconds % 60;
+            return `${mins.toString().padStart(2, '0')}:${secs.toFixed(2).padStart(5, '0')}`;
+      };
+
+      const AnnotationBadge = ({ children, color }) => {
+          const colorClasses = {
+              red: 'bg-red-500/30 text-red-300',
+              amber: 'bg-amber-500/30 text-amber-300',
+              sky: 'bg-sky-500/30 text-sky-300',
+              green: 'bg-green-500/30 text-green-300',
+              orange: 'bg-orange-500/30 text-orange-300',
+          };
+          return <span className={`text-xs px-1.5 py-0.5 rounded ${colorClasses[color]}`}>{children}</span>;
+      };
+
+      const TurnCard = ({ turn, index, onModifyTurn, onDeleteTurn, onSeek, isCompact = false }) => (
+          <div className={`flex-shrink-0 bg-slate-800 rounded-lg p-3 flex flex-col border border-slate-700 h-full ${isCompact ? 'w-full' : 'w-96'}`}>
+              <div className="flex justify-between items-center pb-2 border-b border-slate-700 mb-2">
+                   <div className="flex items-center gap-2">
+                       <h3 className="font-bold">
+                          Turn {index + 1}
+                          <span className="font-mono text-cyan-400 ml-3">{formatTime(turn.timestamp)}</span>
+                       </h3>
+                       {turn.isUnsure && (
+                            <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1 rounded border border-amber-500/50" title="Marked as unsure">⚠️</span>
+                       )}
+                   </div>
+                   <div className={`text-xs px-2 py-0.5 rounded-full ${turn.classification ? 'bg-green-500/30 text-green-300' : 'bg-amber-500/30 text-amber-300'}`}>
+                      {turn.classification ? 'Classified' : 'Unclassified'}
+                   </div>
+              </div>
+              
+              <div className="flex-grow space-y-2 text-sm">
+                  <div>
+                      <p className="font-semibold text-blue-300 text-xs">Parent Action</p>
+                      <div className="grid grid-cols-2 gap-1">
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[36px] text-slate-300 break-words">{turn.parentAction1 || '\u00A0'}</p>
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[36px] text-slate-300 break-words">{turn.parentAction2 || '\u00A0'}</p>
+                      </div>
+                  </div>
+                  <div>
+                      <p className="font-semibold text-blue-300 text-xs">Parent Speech</p>
+                      <div className="grid grid-cols-2 gap-1">
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[40px] text-slate-300 break-words">{turn.parentSpeech1 || '\u00A0'}</p>
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[40px] text-slate-300 break-words">{turn.parentSpeech2 || '\u00A0'}</p>
+                      </div>
+                  </div>
+                  <div>
+                      <p className="font-semibold text-emerald-300 text-xs">Child Speech</p>
+                      <div className="grid grid-cols-2 gap-1">
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[40px] text-slate-300 break-words">{turn.childSpeech1 || '\u00A0'}</p>
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[40px] text-slate-300 break-words">{turn.childSpeech2 || '\u00A0'}</p>
+                      </div>
+                  </div>
+                  <div>
+                      <p className="font-semibold text-emerald-300 text-xs">Child Action</p>
+                      <div className="grid grid-cols-2 gap-1">
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[36px] text-slate-300 break-words">{turn.childAction1 || '\u00A0'}</p>
+                          <p className="bg-slate-900/50 p-1.5 rounded-md min-h-[36px] text-slate-300 break-words">{turn.childAction2 || '\u00A0'}</p>
+                      </div>
+                  </div>
+              </div>
+
+              <div className="border-t border-b border-slate-700 my-2 py-2 px-1 text-xs space-y-1">
+                  <div className="grid grid-cols-2 gap-1 text-slate-400">
+                      <div>Focus: {turn.focusAttentivoNuovo ? (turn.focusComune ? 'Shared' : 'Non-Shared') : 'None'}</div>
+                      <div>EC: {turn.eyeContact === 'no' ? 'No' : `Yes`} ({turn.eyeContactAdequacy})</div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                      {turn.parentIntrusion && <AnnotationBadge color="red">Intr</AnnotationBadge>}
+                      {turn.auditoryOnly && <AnnotationBadge color="sky">AU</AnnotationBadge>}
+                      {turn.missedTurn && <AnnotationBadge color="amber">* MT</AnnotationBadge>}
+                      {turn.turnInadequate && <AnnotationBadge color="red">TI</AnnotationBadge>}
+                      {turn.newInformation && <AnnotationBadge color="green">NI</AnnotationBadge>}
+                      {turn.overlapping && <AnnotationBadge color="orange">Overlapping</AnnotationBadge>}
+                      {turn.referentState === 'taken' && <AnnotationBadge color="green">□ Referent Taken</AnnotationBadge>}
+                      {turn.referentState === 'not_taken' && <AnnotationBadge color="amber">☒ Referent Not Taken</AnnotationBadge>}
+                  </div>
+              </div>
+
+              {onModifyTurn && onDeleteTurn && onSeek && (
+                  <div className="mt-auto pt-1 flex justify-end items-center">
+                      <div className="flex items-center gap-1">
+                          <button onClick={() => onSeek(turn.timestamp)} className="text-cyan-400 hover:text-cyan-300 p-1 rounded-full hover:bg-cyan-500/20 transition-colors" aria-label="Go to timestamp">
+                              <PlayIcon />
+                          </button>
+                          <button onClick={() => onModifyTurn(turn)} className="text-blue-400 hover:text-blue-300 p-1 rounded-full hover:bg-blue-500/20 transition-colors" aria-label="Modify or Classify Turn">
+                              <ModifyIcon />
+                          </button>
+                          <button onClick={() => onDeleteTurn(turn.id)} className="text-red-400 hover:text-red-300 p-1 rounded-full hover:bg-red-500/20 transition-colors" aria-label="Delete Turn">
+                              <TrashIcon />
+                          </button>
+                      </div>
+                  </div>
+              )}
+          </div>
+      );
+
+
+      const TurnLog = ({ turns, onModifyTurn, onDeleteTurn, onSeek, onExport, onCalculateStats, onExportSession, isDataPresent, videoFilename, onStartStyleAnalysis, onStartClassification, onExportRawData }) => {
+          const turnLogRef = useRef(null);
+          
+          return (
+              <div className="bg-gradient-to-br from-slate-800 to-slate-900/50 rounded-lg border border-slate-700">
+                  <header className="p-4 flex justify-between items-center flex-wrap gap-4 border-b border-slate-700">
+                      <h2 className="text-xl font-semibold text-slate-300">Turn Timeline ({turns.length})</h2>
+                       <div className="flex gap-2 flex-wrap">
+                          <button onClick={onStartClassification} disabled={!isDataPresent} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-3 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed text-sm">
+                              Start Classification
+                          </button>
+                          <button onClick={onStartStyleAnalysis} disabled={!isDataPresent} className="bg-violet-600 hover:bg-violet-700 text-white font-bold py-2 px-3 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed text-sm">
+                              Analyze Parental Styles
+                          </button>
+                          <button onClick={onCalculateStats} disabled={!isDataPresent} className="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-3 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed text-sm">
+                              Calculate Stats
+                          </button>
+                           <button onClick={onExportSession} disabled={!isDataPresent} className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-3 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed text-sm">
+                              Save Session
+                          </button>
+                          <button onClick={onExport} disabled={!isDataPresent} className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-3 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed text-sm">
+                              Export Turns to TXT
+                          </button>
+                           <button onClick={onExportRawData} disabled={!isDataPresent} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-3 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed text-sm">
+                              Export Raw Data (CSV)
+                          </button>
+                      </div>
+                  </header>
+                  <div className="p-4">
+                       <div id="turn-log-export-area" ref={turnLogRef} className="flex overflow-x-auto space-x-4 pb-4 h-[450px] items-start">
+                          {turns.length === 0 ? (
+                              <div className="w-full h-full flex items-center justify-center">
+                                  <p className="text-slate-400 text-center py-8">No turns recorded yet.</p>
+                              </div>
+                          ) : (
+                              turns.map((turn, index) => (
+                                 <TurnCard key={turn.id} turn={turn} index={index} onModifyTurn={onModifyTurn} onDeleteTurn={onDeleteTurn} onSeek={onSeek} isCompact={false} />
+                              ))
+                          )}
+                      </div>
+                  </div>
+              </div>
+          );
+      };
+
+
+      // Classification Form
+      const ClassificationForm = ({ turn, onSave, onCancel, initialData, saveButtonText, cancelButtonText, onSkip }) => {
+          
+          const determineAutoCommunicationMode = (t) => {
+              if (t.missedTurn) {
+                  return "NO RESPONSE WAS PROVIDED (*)";
+              }
+              const hasSpeech = (t.childSpeech1 && t.childSpeech1.trim().length > 0) || 
+                                (t.childSpeech2 && t.childSpeech2.trim().length > 0);
+              
+              if (hasSpeech) {
+                  return "VERBAL (VT)";
+              }
+              // If not missed turn and no speech, default to Gestural
+              return "GESTURAL (GT)";
+          };
+
+          const getInitialState = (initialTurnData) => {
+              return {
+                  // If we have saved data, use it, otherwise calculate it automatically
+                  communicationMode: initialTurnData?.communicationMode || determineAutoCommunicationMode(turn),
+                  vocalizationType: initialTurnData?.vocalizationType || '',
+              };
+          };
+
+          const [formData, setFormData] = useState(getInitialState(initialData));
+          
+          // Ref for vocalization group to set focus on mount
+          const vocalizationGroupRef = useRef(null);
+
+          useEffect(() => {
+              setFormData(prev => ({
+                  ...prev,
+                  communicationMode: determineAutoCommunicationMode(turn)
+              }));
+          }, [turn.id, initialData, turn.missedTurn, turn.childSpeech1, turn.childSpeech2]);
+          
+          const isVerbal = formData.communicationMode.includes("VERBAL");
+
+          // Focus the first radio of vocalization on mount to enable arrow key navigation
+          useEffect(() => {
+              if (isVerbal && vocalizationGroupRef.current) {
+                  vocalizationGroupRef.current.focus();
+              }
+          }, [isVerbal]);
+
+          // Keyboard shortcuts for Vocalization Types (1-8)
+          useEffect(() => {
+              const handleKeyDown = (e) => {
+                  if (!isVerbal) return;
+                  // Ignore if typing in an input
+                  if (['input', 'textarea'].includes(document.activeElement.tagName.toLowerCase()) && 
+                      (document.activeElement.type === 'text' || document.activeElement.tagName.toLowerCase() === 'textarea')) {
+                      return;
+                  }
+
+                  const key = parseInt(e.key);
+                  if (!isNaN(key) && key >= 1 && key <= 8) {
+                      const type = VOCALIZATION_TYPES[key - 1];
+                      if (type) {
+                          setFormData(prev => ({ ...prev, vocalizationType: type }));
+                      }
+                  }
+              };
+              
+              window.addEventListener('keydown', handleKeyDown);
+              return () => window.removeEventListener('keydown', handleKeyDown);
+          }, [isVerbal]);
+
+          const handleRadioChange = (e) => {
+              const { name, value } = e.target;
+              setFormData(prev => ({ ...prev, [name]: value }));
+          };
+          
+          const handleClearRadio = (fieldName) => {
+              setFormData(prev => ({...prev, [fieldName]: ''}));
+          };
+
+          const handleSubmit = (e) => {
+              e.preventDefault();
+              const derivedData = {
+                  isInadequate: turn.turnInadequate || turn.overlapping,
+                  childProvidesNewInfo: turn.newInformation,
+                  usesOnlyAuditoryChannel: turn.auditoryOnly,
+                  isEyeContactAdequate: turn.eyeContactAdequacy === 'adequate',
+                  sharedAttention: turn.focusComune ? 'OBSERVED' : (turn.focusAttentivoNuovo ? 'NOT OBSERVED' : ''),
+                  childUnderstandsSemantic: turn.referentState === 'taken' ? 'SI' : (turn.referentState === 'not_taken' ? 'NO' : ''),
+                  parentCommunication: initialData?.parentCommunication || {}
+              };
+              onSave({ ...formData, ...derivedData });
+          };
+
+          const Section = ({ title, onClear, children }) => (
+              <div className="mb-6">
+                  <div className="flex justify-between items-center border-b border-slate-600 pb-2 mb-3">
+                      <h3 className="text-md font-semibold text-cyan-300">{title}</h3>
+                      {onClear && (
+                          <button type="button" onClick={onClear} className="text-xs text-slate-400 hover:text-white hover:underline focus:outline-none">
+                              Reset
+                          </button>
+                      )}
+                  </div>
+                  {children}
+              </div>
+          );
+          
+          const RadioGroup = ({ name, options, selected, onChange, autoFocus, groupRef }) => (
+               <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {options.map((opt, idx) => (
+                      <label key={opt} className="flex items-center space-x-2 text-slate-300 cursor-pointer text-sm">
+                          <input 
+                              type="radio" 
+                              name={name} 
+                              value={opt} 
+                              checked={selected === opt} 
+                              onChange={onChange}
+                              // Ref only the first item to the groupRef passed from parent
+                              ref={idx === 0 ? groupRef : null}
+                              className="form-radio bg-slate-600 border-slate-500 text-cyan-500 focus:ring-cyan-500 focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-800" 
+                          />
+                          <span>{opt} <span className="text-slate-500 font-mono text-[10px] ml-1">({idx + 1})</span></span>
+                      </label>
+                  ))}
+              </div>
+          );
+
+          return (
+              <form onSubmit={handleSubmit} className="flex flex-col h-full">
+                  <div className="flex-grow overflow-y-auto p-1 pr-2">
+                      <Section title="1. Communication Mode (Auto-detected)">
+                         <div className="p-3 bg-slate-800 rounded border border-slate-600 text-cyan-400 font-bold shadow-inner">
+                            {formData.communicationMode}
+                         </div>
+                      </Section>
+                      
+                      {isVerbal && (
+                          <Section title="2. Vocalization Type" onClear={() => handleClearRadio('vocalizationType')}>
+                               <RadioGroup 
+                                  name="vocalizationType" 
+                                  options={VOCALIZATION_TYPES} 
+                                  selected={formData.vocalizationType} 
+                                  onChange={handleRadioChange} 
+                                  groupRef={vocalizationGroupRef}
+                               />
+                          </Section>
+                      )}
+
+                      <div className="mt-6 p-4 bg-slate-700/50 rounded-lg text-sm text-slate-300">
+                          <h4 className="font-semibold text-slate-200 mb-2">Auto-derived from annotations:</h4>
+                          <ul className="list-disc list-inside space-y-1">
+                              <li>Turn Inadequate: {turn.turnInadequate || turn.overlapping ? 'Yes' : 'No'}</li>
+                              <li>New Information: {turn.newInformation ? 'Yes' : 'No'}</li>
+                              <li>Auditory Only: {turn.auditoryOnly ? 'Yes' : 'No'}</li>
+                              <li>Eye Contact Adequate: {turn.eyeContactAdequacy === 'adequate' ? 'Yes' : 'No'}</li>
+                              <li>Shared Attention: {turn.focusComune ? 'Yes' : 'No'}</li>
+                          </ul>
+                      </div>
+                  </div>
+                  <footer className="p-4 border-t border-slate-700 mt-auto flex gap-4 flex-shrink-0">
+                      <button type="button" onClick={onSkip || onCancel} className="w-full bg-slate-600 hover:bg-slate-700 text-white font-bold py-3 px-6 rounded-lg transition-colors duration-300">
+                          {cancelButtonText || 'Cancel'}
+                      </button>
+                      <button type="submit" className="w-full bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-3 px-6 rounded-lg transition-colors duration-300">
+                          {saveButtonText || 'Save Classification'}
+                      </button>
+                  </footer>
+              </form>
+          );
+      };
+
+
+      // Edit and Classify Panel
+      const EditAndClassifyPanel = ({ turn, onUpdateTurn, onSaveClassification, onCancel }) => {
+          const [view, setView] = useState('edit');
+          const [editableTurnData, setEditableTurnData] = useState({...turn});
+
+          const handleUpdate = () => {
+              onUpdateTurn(editableTurnData);
+          };
+
+          const handleSaveClass = (classificationData) => {
+              onSaveClassification(classificationData);
+          };
+
+          const turnIndex = turn ? turn.index + 1 : 'N/A';
+
+          return (
+              <div className="bg-gradient-to-br from-slate-800 to-slate-900/50 rounded-lg border border-blue-500/50 flex flex-col">
+                  <header className="p-4 border-b border-slate-700 flex-shrink-0">
+                       <div className="flex justify-between items-start">
+                          <div>
+                              <h2 className="text-xl font-bold text-white">Edit Turn {turnIndex}</h2>
+                              <p className="text-sm text-slate-400">Recorded at {formatTime(turn.timestamp)}</p>
+                          </div>
+                          <button type="button" onClick={onCancel} className="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-4 rounded-lg transition-colors duration-300">
+                              Close
+                          </button>
+                      </div>
+                       <div className="mt-4 flex border-b border-slate-700">
+                          <button onClick={() => setView('edit')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'edit' ? 'border-b-2 border-blue-400 text-blue-300' : 'text-slate-400 hover:text-white'}`}>
+                              Modify Recording
+                          </button>
+                          <button onClick={() => setView('classify')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'classify' ? 'border-b-2 border-blue-400 text-blue-300' : 'text-slate-400 hover:text-white'}`}>
+                              Classify Turn
+                          </button>
+                      </div>
+                  </header>
+
+                  <div className="p-4 flex-grow overflow-y-auto">
+                      {view === 'edit' ? (
+                          <TurnForm turnData={editableTurnData} onDataChange={setEditableTurnData}>
+                              <button onClick={handleUpdate} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-3 rounded-md transition-colors duration-200">
+                                  Update Turn Details
+                              </button>
+                          </TurnForm>
+                      ) : (
+                          <ClassificationForm 
+                              turn={turn}
+                              initialData={turn.classification}
+                              onSave={handleSaveClass}
+                              onCancel={() => setView('edit')}
+                              saveButtonText="Update Classification"
+                              cancelButtonText="Cancel"
+                          />
+                      )}
+                  </div>
+              </div>
+          );
+      };
+
+      // Statistics Modal
+      const StatCard = ({ title, value, description }) => (
+          <div className="bg-slate-700/50 p-4 rounded-lg">
+              <h4 className="text-sm font-semibold text-cyan-400 uppercase tracking-wider">{title}</h4>
+              <p className="text-3xl font-bold text-white my-1">{value}</p>
+              <p className="text-xs text-slate-400">{description}</p>
+          </div>
+      );
+      
+      const StyleBar = ({ label, percentage, colorClass }) => (
+          <div className="w-full">
+              <div className="flex justify-between mb-1">
+                  <span className="text-sm font-medium text-slate-300">{label}</span>
+                  <span className="text-sm font-medium text-slate-300">{percentage.toFixed(2).replace('.', ',')}%</span>
+              </div>
+              <div className="w-full bg-slate-600 rounded-full h-2.5">
+                  <div className={`h-2.5 rounded-full ${colorClass}`} style={{ width: `${percentage}%` }}></div>
+              </div>
+          </div>
+      );
+      
+      const StatisticsModal = ({ isOpen, onClose, stats, onExportStats, onExportStatsCsv, onExportStylesCsv }) => {
+          if (!isOpen) return null;
+          return (
+              <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4" aria-modal="true" role="dialog">
+                  <div className="bg-slate-800 border border-slate-700 rounded-lg shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col">
+                      <header className="p-4 border-b border-slate-700 flex justify-between items-center">
+                          <h2 className="text-xl font-bold text-white">Interaction Statistics</h2>
+                          <button onClick={onClose} className="text-slate-400 hover:text-white text-3xl leading-none">&times;</button>
+                      </header>
+                      <div className="p-6 overflow-y-auto">
+                          {!stats ? (
+                               <p className="text-slate-400 text-center py-8">Not enough data to calculate statistics.</p>
+                          ) : (
+                              <div className="space-y-6">
+                                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                      <StatCard title="CEI" value={stats.cei.toFixed(2).replace('.', ',')} description="Communication Efficacy Index" />
+                                      <StatCard title="TT-CONS" value={(stats.ttCons * 100).toFixed(2).replace('.', ',')} description="Consistency of Turn-Taking" />
+                                      <StatCard title="TT-AD" value={(stats.ttAd * 100).toFixed(2).replace('.', ',')} description="Adequacy of Turn-Taking" />
+                                      <StatCard title="EC-AD" value={(stats.ecAd * 100).toFixed(2).replace('.', ',')} description="Adequacy of Eye Contact" />
+                                      <StatCard title="EC-DEP" value={(stats.ecDep * 100).toFixed(2).replace('.', ',')} description="Dependency on Eye Contact" />
+                                      <StatCard title="JA" value={(stats.ja * 100).toFixed(2).replace('.', ',')} description="Joint Attention" />
+                                      <StatCard title="AUT" value={(stats.aut * 100).toFixed(2).replace('.', ',')} description="Auditory Autonomy" />
+                                      <StatCard title="IN" value={(stats.in * 100).toFixed(2).replace('.', ',')} description="Initiative" />
+                                  </div>
+                                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                      <div className="bg-slate-700/50 p-4 rounded-lg"><h3 className="text-lg font-semibold text-cyan-400 mb-3">Communicative Profile</h3><StatCard title="COMMUNICATIVE MODE" value={stats.communicativeMode} description="Child's predominant communication mode" /><div className="mt-4"><StatCard title="VOCALIZATION TYPE" value={stats.predominantVocalization} description="Child's most frequent vocalization" /></div></div>
+                                      <div className="bg-slate-700/50 p-4 rounded-lg"><h3 className="text-lg font-semibold text-cyan-400 mb-3">Parental Communication Style</h3>
+                                        <div className="space-y-3 mb-4">
+                                            <StyleBar label="Tutorial" percentage={stats.parentalStyle.percentages.TUTORIAL} colorClass="bg-emerald-500" />
+                                            <StyleBar label="Didactic" percentage={stats.parentalStyle.percentages.DIDACTIC} colorClass="bg-yellow-400" />
+                                            <StyleBar label="Directive" percentage={stats.parentalStyle.percentages.DIRECTIVE} colorClass="bg-yellow-400" />
+                                            <StyleBar label="Conversational" percentage={stats.parentalStyle.percentages.CONVERSATIONAL} colorClass="bg-orange-300" />
+                                            <StyleBar label="Asynchronous" percentage={stats.parentalStyle.percentages.ASYNCHRONOUS} colorClass="bg-orange-600" />
+                                        </div>
+                                        <StatCard title="PREDOMINANT STYLE" value={stats.parentalStyle.predominantStyle} description="Based on interaction patterns" />
+                                      </div>
+                                  </div>
+                              </div>
+                          )}
+                      </div>
+                       <footer className="p-4 border-t border-slate-700 mt-auto flex justify-end gap-4 flex-wrap">
+                          <button type="button" onClick={onExportStats} disabled={!stats} className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed">Export Summary TXT</button>
+                           <button type="button" onClick={onExportStatsCsv} disabled={!stats} className="bg-sky-600 hover:bg-sky-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed">Export Summary CSV</button>
+                           <button type="button" onClick={onExportStylesCsv} disabled={!stats} className="bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:bg-slate-600 disabled:cursor-not-allowed">Export Styles Table (.xlsx)</button>
+                          <button type="button" onClick={onClose} className="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300">Close</button>
+                      </footer>
+                  </div>
+              </div>
+          );
+      };
+
+      // Parental Style Classifier
+      const ParentalStyleClassifier = ({ turns, onUpdateTurnStyles, onFinish }) => {
+          const [currentIndex, setCurrentIndex] = useState(0);
+
+          const handleParentCommChange = (turnId, strategyId, isChecked) => {
+              const turnToUpdate = turns.find(t => t.id === turnId);
+              if (!turnToUpdate) return;
+              
+              const currentClassification = turnToUpdate.classification || {};
+              const currentParentComm = currentClassification.parentCommunication || {};
+
+              const newParentComm = {
+                  ...currentParentComm,
+                  [strategyId]: isChecked
+              };
+
+              const newClassification = {
+                  ...currentClassification,
+                  parentCommunication: newParentComm
+              };
+
+              onUpdateTurnStyles(turnId, newClassification);
+          };
+
+          const groupedStrategies = useMemo(() => {
+              const groups = { T: [], D: [], DC: [], C: [], A: [], UNCATEGORIZED: [] };
+              PARENT_COMM_STRATEGIES.forEach(strategy => {
+                  const styles = PARENT_COMM_STYLES[strategy.id];
+                  if (styles && styles.length > 0) {
+                      styles.forEach(styleCode => {
+                          if (groups[styleCode]) {
+                              groups[styleCode].push(strategy);
+                          }
+                      });
+                  } else {
+                      groups.UNCATEGORIZED.push(strategy);
+                  }
+              });
+              return groups;
+          }, []);
+
+          const STYLES_CONFIG = {
+              T: { label: 'Tutoriale', color: 'green' },
+              D: { label: 'Didattico', color: 'yellow' },
+              DC: { label: 'Direttivo', color: 'yellow' },
+              C: { label: 'Conversazionale', color: 'orangeLight' },
+              A: { label: 'Asincronico', color: 'orangeDark' }
+          };
+          
+          const turnToClassify = turns[currentIndex];
+          const nextTurn = turns[currentIndex + 1];
+
+          const renderStyleBox = (code) => {
+              const config = STYLES_CONFIG[code];
+              if (!config || !groupedStrategies[code]) return null;
+              
+              const colorMap = {
+                  green: 'border-emerald-500/50 text-emerald-300',
+                  yellow: 'border-yellow-400/50 text-yellow-300',
+                  orangeLight: 'border-orange-300/50 text-orange-200',
+                  orangeDark: 'border-orange-600/50 text-orange-500',
+              }
+
+              return (
+                  <div key={code} className={`border ${colorMap[config.color]} rounded-lg p-3`}>
+                      <h4 className="font-semibold mb-2">{config.label}</h4>
+                      <div className="space-y-2 text-sm">
+                          {groupedStrategies[code].map(item => (
+                              <label key={item.id} className="flex items-start space-x-2 cursor-pointer text-slate-300 hover:text-white">
+                                  <input type="checkbox" name={item.id} checked={turnToClassify.classification?.parentCommunication?.[item.id] || false} onChange={(e) => handleParentCommChange(turnToClassify.id, item.id, e.target.checked)} className="form-checkbox mt-1 bg-slate-600 border-slate-500 text-cyan-500 focus:ring-cyan-500" />
+                                  <span>{item.label}</span>
+                              </label>
+                          ))}
+                      </div>
+                  </div>
+              );
+          };
+
+          if (turns.length === 0) {
+              return (
+                  <div className="text-center p-8">
+                      <h2 className="text-2xl font-bold mb-4">No turns to analyze.</h2>
+                      <button onClick={onFinish} className="bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 px-6 rounded-lg">Back to Main View</button>
+                  </div>
+              );
+          }
+          
+          return (
+              <div className="flex flex-col h-screen p-4 sm:p-6 lg:p-8 gap-6">
+                  <header className="flex justify-between items-center pb-4 border-b border-slate-700 flex-shrink-0">
+                      <div>
+                          <h1 className="text-3xl font-bold text-violet-400">Parental Style Analysis</h1>
+                          <p className="text-slate-400">Classifying Turn {currentIndex + 1} of {turns.length}</p>
+                      </div>
+                      <button onClick={onFinish} className="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300">
+                          Finish Analysis
+                      </button>
+                  </header>
+                  <main className="flex-grow grid grid-cols-1 lg:grid-cols-2 gap-4 overflow-hidden">
+                      <div className="lg:col-span-1 flex gap-4 overflow-y-auto pr-2">
+                           <div className="flex-1">
+                              <h2 className="text-lg font-semibold text-slate-300 mb-2">Turn {currentIndex + 1} (to classify)</h2>
+                              {turnToClassify && <TurnCard turn={turnToClassify} index={currentIndex} isCompact={true} />}
+                          </div>
+                          <div className="flex-1">
+                              <h2 className="text-lg font-semibold text-slate-300 mb-2">Turn {currentIndex + 2} (context)</h2>
+                              {nextTurn ? (
+                                  <TurnCard turn={nextTurn} index={currentIndex + 1} isCompact={true} />
+                              ) : (
+                                  <div className="text-slate-500 text-center p-4 h-full flex items-center justify-center bg-slate-800/50 rounded-lg border border-slate-700">End of timeline.</div>
+                              )}
+                          </div>
+                      </div>
+
+                      <div className="lg:col-span-1 overflow-y-auto pr-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                              <div className="space-y-4">
+                                  {renderStyleBox('T')}
+                                  {renderStyleBox('D')}
+                              </div>
+                              <div className="space-y-4">
+                                  {renderStyleBox('DC')}
+                                  {renderStyleBox('C')}
+                                  {renderStyleBox('A')}
+                              </div>
+                          </div>
+                          {groupedStrategies.UNCATEGORIZED.length > 0 && (
+                               <div className="border border-slate-600 rounded-lg p-3 mt-4">
+                                  <h4 className="font-semibold text-slate-400 mb-2">Uncategorized</h4>
+                                  <div className="space-y-2 text-sm">
+                                      {groupedStrategies.UNCATEGORIZED.map(item => (
+                                          <label key={item.id} className="flex items-start space-x-2 cursor-pointer text-slate-300 hover:text-white">
+                                              <input type="checkbox" name={item.id} checked={turnToClassify.classification?.parentCommunication?.[item.id] || false} onChange={(e) => handleParentCommChange(turnToClassify.id, item.id, e.target.checked)} className="form-checkbox mt-1 bg-slate-600 border-slate-500 text-cyan-500 focus:ring-cyan-500" />
+                                              <span>{item.label}</span>
+                                          </label>
+                                      ))}
+                                  </div>
+                              </div>
+                          )}
+                      </div>
+                  </main>
+                  <footer className="flex-shrink-0 flex justify-center items-center gap-4 pt-4 border-t border-slate-700">
+                      <button onClick={() => setCurrentIndex(p => p - 1)} disabled={currentIndex === 0} className="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                          Previous
+                      </button>
+                      <span className="font-semibold">{currentIndex + 1} / {turns.length}</span>
+                      <button onClick={() => setCurrentIndex(p => p + 1)} disabled={currentIndex >= turns.length - 1} className="bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                          Next
+                      </button>
+                  </footer>
+              </div>
+          );
+      };
+
+      // Sequential Classifier
+      const SequentialClassifier = ({ turns, onUpdateClassification, onFinish }) => {
+          const [currentIndex, setCurrentIndex] = useState(0);
+          const turnToClassify = turns[currentIndex];
+
+          const handleSaveAndNext = (classificationData) => {
+              if (turnToClassify) {
+                  onUpdateClassification(turnToClassify.id, classificationData);
+              }
+              if (currentIndex < turns.length - 1) {
+                  setCurrentIndex(prev => prev + 1);
+              } else {
+                  if(window.confirm("All turns have been classified! Return to main view?")) {
+                       onFinish();
+                  }
+              }
+          };
+
+          const handleSkip = () => {
+               if (currentIndex < turns.length - 1) {
+                  setCurrentIndex(prev => prev + 1);
+              } else {
+                  alert("This is the last turn.");
+              }
+          };
+
+          if (turns.length === 0) {
+              return (
+                  <div className="text-center p-8">
+                      <h2 className="text-2xl font-bold mb-4">No turns to classify.</h2>
+                      <button onClick={onFinish} className="bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 px-6 rounded-lg">Back to Main View</button>
+                  </div>
+              );
+          }
+
+          return (
+              <div className="flex flex-col h-screen p-4 sm:p-6 lg:p-8 gap-6">
+                  <header className="flex justify-between items-center pb-4 border-b border-slate-700 flex-shrink-0">
+                      <div>
+                          <h1 className="text-3xl font-bold text-cyan-400">Sequential Turn Classification</h1>
+                          <p className="text-slate-400">Classifying Turn {currentIndex + 1} of {turns.length}</p>
+                      </div>
+                      <button onClick={onFinish} className="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300">
+                          Finish & Return
+                      </button>
+                  </header>
+                  <main className="flex-grow grid grid-cols-1 lg:grid-cols-5 gap-6 overflow-hidden">
+                      <div className="lg:col-span-2 flex flex-col gap-4 overflow-y-auto pr-2">
+                          <h2 className="text-lg font-semibold text-slate-300 mb-2">Turn {currentIndex + 1}</h2>
+                          {turnToClassify && <TurnCard turn={turnToClassify} index={currentIndex} isCompact={true} />}
+                      </div>
+                      <div className="lg:col-span-3 overflow-y-auto pr-2 bg-slate-800/50 rounded-lg border border-slate-700">
+                          {turnToClassify && (
+                               <ClassificationForm
+                                  key={turnToClassify.id}
+                                  turn={turnToClassify}
+                                  initialData={turnToClassify.classification}
+                                  onSave={handleSaveAndNext}
+                                  onCancel={() => {}} 
+                                  onSkip={handleSkip}
+                                  saveButtonText="Save & Next"
+                                  cancelButtonText="Skip"
+                              />
+                          )}
+                      </div>
+                  </main>
+                  <footer className="flex-shrink-0 flex justify-center items-center gap-4 pt-4 border-t border-slate-700">
+                      <button onClick={() => setCurrentIndex(p => p - 1)} disabled={currentIndex === 0} className="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                          Previous
+                      </button>
+                      <span className="font-semibold">{currentIndex + 1} / {turns.length}</span>
+                      <button onClick={handleSkip} disabled={currentIndex >= turns.length - 1} className="bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
+                          Next (Skip)
+                      </button>
+                  </footer>
+              </div>
+          );
+      };
+
+
+      // Main App
+      const App = () => {
+          const [videoFile, setVideoFile] = useState(null);
+          const [videoUrl, setVideoUrl] = useState(null);
+          const [videoDuration, setVideoDuration] = useState(0);
+          const [currentTime, setCurrentTime] = useState(0);
+          const [turns, setTurns] = useState([]);
+          const [childName, setChildName] = useState('');
+          const [activeTurn, setActiveTurn] = useState(null);
+          const [isStatsOpen, setIsStatsOpen] = useState(false);
+          const [currentView, setCurrentView] = useState('main');
+          const videoRef = useRef(null);
+
+          const stats = useMemo(() => calculateStatistics(turns), [turns]);
+
+          useEffect(() => {
+              const handleKeyDown = (e) => {
+                  if (['input', 'textarea'].includes(document.activeElement.tagName.toLowerCase())) {
+                      return;
+                  }
+                  if (!videoRef.current) return;
+
+                  if (e.key === 'ArrowLeft') {
+                      e.preventDefault();
+                      videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 1);
+                  } else if (e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      videoRef.current.currentTime = Math.min(videoRef.current.duration, videoRef.current.currentTime + 1);
+                  }
+              };
+
+              window.addEventListener('keydown', handleKeyDown);
+              return () => {
+                  window.removeEventListener('keydown', handleKeyDown);
+              };
+          }, []);
+
+          const handleFileChange = (file) => {
+              if (file) {
+                  setVideoFile(file);
+                  setVideoUrl(URL.createObjectURL(file));
+              }
+          };
+
+          const handleAddTurn = useCallback((turnData) => {
+              const newTurn = { 
+                  id: Date.now(), 
+                  timestamp: currentTime, 
+                  ...turnData, 
+                  classification: null 
+              };
+              setTurns(prev => [...prev, newTurn].sort((a,b) => a.timestamp - b.timestamp));
+          }, [currentTime]);
+          
+          const handleStartModification = (turn) => {
+              const turnWithIndex = {...turn, index: turns.findIndex(t => t.id === turn.id)};
+              setActiveTurn(turnWithIndex);
+              if (videoRef.current) videoRef.current.pause();
+          };
+          
+          const handleCancelEdit = () => {
+              setActiveTurn(null);
+          };
+
+          const handleUpdateTurn = (updatedTurnData) => {
+              setTurns(prev => prev.map(t => {
+                  if (t.id === updatedTurnData.id) {
+                      let updatedClassification = updatedTurnData.classification;
+                      if (updatedClassification) {
+                          updatedClassification = {
+                              ...updatedClassification,
+                              childUnderstandsSemantic: updatedTurnData.referentState === 'taken' ? 'SI' : (updatedTurnData.referentState === 'not_taken' ? 'NO' : ''),
+                              isInadequate: updatedTurnData.turnInadequate || updatedTurnData.overlapping,
+                              childProvidesNewInfo: updatedTurnData.newInformation,
+                              usesOnlyAuditoryChannel: updatedTurnData.auditoryOnly,
+                              isEyeContactAdequate: updatedTurnData.eyeContactAdequacy === 'adequate',
+                              sharedAttention: updatedTurnData.focusComune ? 'OBSERVED' : (updatedTurnData.focusAttentivoNuovo ? 'NOT OBSERVED' : '')
+                          };
+                      }
+                      return { ...updatedTurnData, classification: updatedClassification };
+                  }
+                  return t;
+              }).sort((a,b) => a.timestamp - b.timestamp));
+              setActiveTurn(null);
+          };
+
+          const handleUpdateTurnStyles = (turnId, newClassification) => {
+              setTurns(prevTurns => prevTurns.map(t =>
+                  t.id === turnId ? { ...t, classification: newClassification } : t
+              ));
+          };
+
+          const handleUpdateTurnClassification = (turnId, classificationData) => {
+              setTurns(prev => prev.map(t =>
+                  t.id === turnId ? { ...t, classification: classificationData } : t
+              ));
+          };
+
+          const handleSaveClassification = (classificationData) => {
+              if (!activeTurn) return;
+              setTurns(prev => prev.map(t => 
+                  t.id === activeTurn.id ? { ...t, classification: classificationData } : t
+              ));
+              setActiveTurn(null);
+          };
+          
+          const handleDeleteTurn = (id) => {
+              if (window.confirm('Are you sure you want to delete this turn? This action cannot be undone.')) {
+                  setTurns(prev => prev.filter(t => t.id !== id));
+              }
+          };
+
+          const handleSeek = (time) => {
+              if(videoRef.current) videoRef.current.currentTime = time;
+          }
+          
+          const handleExport = () => exportToTxt(turns, `communication_analysis_${videoFile?.name.split('.')[0] || 'session'}.txt`);
+          const handleExportStats = (name) => exportStatsToTxt(stats, `summary_${videoFile?.name.split('.')[0] || 'session'}.txt`, name);
+          const handleExportStatsCsv = (name) => exportStatsToCsv(stats, `summary_${videoFile?.name.split('.')[0] || 'session'}.csv`, name);
+          const handleExportStylesCsv = () => exportStylesTableToExcel(turns, `styles_table_${videoFile?.name.split('.')[0] || 'session'}.xlsx`);
+          
+          const handleExportSession = () => {
+              const sessionData = {
+                  videoFilename: videoFile?.name || 'no-video-session',
+                  analysisDate: new Date().toISOString(),
+                  turns
+              };
+              const blob = new Blob([JSON.stringify(sessionData, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `session_${videoFile?.name.split('.')[0] || 'export'}.json`;
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+          };
+
+          const handleImportSession = (file) => {
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = (e) => {
+                  try {
+                      const data = JSON.parse(e.target.result);
+                      if (!Array.isArray(data.turns)) {
+                          throw new Error("Invalid session file format.");
+                      }
+                      setTurns(data.turns);
+                      alert(`Session for "${data.videoFilename || 'unknown'}" loaded. Please load the correct video file if it's part of this session.`);
+                  } catch (error) {
+                      alert(`Import error: ${error.message}`);
+                  }
+              };
+              reader.readAsText(file);
+          };
+          
+          if (currentView === 'styleAnalysis') {
+              return <ParentalStyleClassifier turns={turns} onUpdateTurnStyles={handleUpdateTurnStyles} onFinish={() => setCurrentView('main')} />;
+          }
+          
+          if (currentView === 'sequentialClassification') {
+              return <SequentialClassifier turns={turns} onUpdateClassification={handleUpdateTurnClassification} onFinish={() => setCurrentView('main')} />;
+          }
+
+          return (
+              <div className="min-h-screen bg-slate-900 text-gray-200 font-sans">
+                  <div className="max-w-screen-xl mx-auto p-4 sm:p-6 lg:p-8">
+                      <header className="text-center mb-6 pb-4 border-b border-slate-700/50">
+                          <h1 className="text-4xl lg:text-5xl font-bold text-cyan-400 tracking-tight">Communicative Turn Analyzer</h1>
+                          <p className="text-slate-400 mt-2 text-lg">Record and classify interaction turns, with or without video.</p>
+                      </header>
+                      <div className="mb-6 flex justify-center">
+                          <div className="w-full max-w-md">
+                              <label htmlFor="childName" className="block text-sm font-medium text-slate-300 mb-1">Child's Name</label>
+                              <input
+                                  type="text"
+                                  id="childName"
+                                  value={childName}
+                                  onChange={(e) => setChildName(e.target.value)}
+                                  className="block w-full bg-slate-700 border border-slate-600 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                                  placeholder="Enter child's name for the report..."
+                              />
+                          </div>
+                      </div>
+                      <main className="flex flex-col gap-8">
+                          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                              <div className="lg:col-span-2">
+                                  <VideoPlayer 
+                                      videoUrl={videoUrl} 
+                                      onFileChange={handleFileChange} 
+                                      onTimeUpdate={setCurrentTime} 
+                                      videoRef={videoRef}
+                                      onImportSession={handleImportSession}
+                                      onDurationChange={setVideoDuration}
+                                  />
+                              </div>
+                              <div className="lg:col-span-1">
+                                 {activeTurn ? (
+                                      <EditAndClassifyPanel
+                                          key={activeTurn.id}
+                                          turn={activeTurn}
+                                          onUpdateTurn={handleUpdateTurn}
+                                          onSaveClassification={handleSaveClassification}
+                                          onCancel={handleCancelEdit}
+                                      />
+                                 ) : (
+                                     <TurnRecorder onAddTurn={handleAddTurn} />
+                                 )}
+                              </div>
+                          </div>
+                          <div>
+                              <TurnLog 
+                                  turns={turns}
+                                  onDeleteTurn={handleDeleteTurn}
+                                  onModifyTurn={handleStartModification}
+                                  onExport={handleExport}
+                                  onCalculateStats={() => setIsStatsOpen(true)}
+                                  onExportSession={handleExportSession}
+                                  isDataPresent={turns.length > 0}
+                                  onSeek={handleSeek}
+                                  videoFilename={videoFile?.name.split('.')[0] || 'session'}
+                                  onStartStyleAnalysis={() => setCurrentView('styleAnalysis')}
+                                  onStartClassification={() => setCurrentView('sequentialClassification')}
+                                  onExportRawData={() => exportRawDataToCsv(turns, `raw_data_${videoFile?.name.split('.')[0] || 'session'}.csv`)}
+                              />
+                          </div>
+                      </main>
+                      <StatisticsModal 
+                          isOpen={isStatsOpen}
+                          onClose={() => setIsStatsOpen(false)}
+                          stats={stats}
+                          onExportStats={() => handleExportStats(childName)}
+                          onExportStatsCsv={() => handleExportStatsCsv(childName)}
+                          onExportStylesCsv={() => handleExportStylesCsv()}
+                      />
+                  </div>
+              </div>
+          );
+      };
+
+      const rootElement = document.getElementById('root');
+      if (!rootElement) {
+        throw new Error("Could not find root element to mount to");
+      }
+      const root = ReactDOM.createRoot(rootElement);
+      root.render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>
+      );
+    </script>
+  <script type="module" src="/index.tsx"></script>
+</body>
+</html>
